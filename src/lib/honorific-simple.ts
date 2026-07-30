@@ -96,6 +96,12 @@ export const DEFAULT_SIMPLE_RULES: SimpleRule[] = [
   { pattern: "같다(?=\s|[,.?!;:]|$)", replacement: "같습니다", description: "같다 → 같습니다" },
   { pattern: "드러난다(?=\s|[,.?!;:]|$)", replacement: "드러납니다", description: "드러난다 → 드러납니다" },
   { pattern: "드러낸다(?=\s|[,.?!;:]|$)", replacement: "드러냅니다", description: "드러낸다 → 드러냅니다" },
+  { pattern: "준다(?=\s|[,.?!;:]|$)", replacement: "줍니다", description: "준다 → 줍니다" },
+  { pattern: "하다(?=\s|[,.?!;:]|$)", replacement: "합니다", description: "하다 → 합니다" },
+  { pattern: "보인다(?=\s|[,.?!;:]|$)", replacement: "보입니다", description: "보인다 → 보입니다" },
+
+  // 공백문자 제거
+  { pattern: "​​", replacement: "", description: "공백문자 제거" },
 
   // ── 해요체 종결 ──
   // ⚠️ "야→요" 규칙은 오변환 위험이 높아 제외 (예: "시야"→"시요")
