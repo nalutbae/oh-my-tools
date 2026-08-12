@@ -13,6 +13,7 @@ const REPLACEMENT_MAP: Record<string, string> = {
   // 지명
   "북한": "조선",
   "키이우": "키예프",
+  "가자지구": "가자지대"
   // 필요에 따라 여기에 추가
 };
 
