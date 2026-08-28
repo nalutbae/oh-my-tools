@@ -99,6 +99,8 @@ export const DEFAULT_SIMPLE_RULES: SimpleRule[] = [
   { pattern: "준다(?=\s|[,.?!;:]|$)", replacement: "줍니다", description: "준다 → 줍니다" },
   { pattern: "하다(?=\s|[,.?!;:]|$)", replacement: "합니다", description: "하다 → 합니다" },
   { pattern: "보인다(?=\s|[,.?!;:]|$)", replacement: "보입니다", description: "보인다 → 보입니다" },
+  { pattern: "된다(?=\s|[,.?!;:]|$)", replacement: "됩니다", description: "된다 → 됩니다" },
+  { pattern: "이룬다(?=\s|[,.?!;:]|$)", replacement: "이룹니다", description: "이룬다 → 이룹니다" },
 
   // 공백문자 제거
   { pattern: "​​", replacement: "", description: "공백문자 제거" },
