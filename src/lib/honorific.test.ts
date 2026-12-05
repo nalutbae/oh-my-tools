@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { toHonorific, setGaruInstance } from "./honorific";
 
-let garu: any;
+let garu: unknown;
 
 beforeAll(async () => {
   const { Garu } = await import("garu-ko");
@@ -160,5 +160,85 @@ describe("추가 점검", () => {
     // "갑니다"는 이미 합쇼체 — 변환하지 않음
     expect(await h("갑니다")).toBe("갑니다"); // 그대로 (엔진이 평어만 처리)
     expect(await s("가요")).toBe("갑니다");   // 해요체 → 합쇼체
+  });
+});
+
+// ── v5: 실제 문장 회귀 테스트 ──
+describe("하다/되다 파생 용언 (XSV/XSA)", () => {
+  it("운동한다 / 말했다 / 해결됐다", async () => {
+    expect(await h("그는 매일 운동한다.")).toBe("그는 매일 운동해요.");
+    expect(await s("그는 매일 운동한다.")).toBe("그는 매일 운동합니다.");
+    expect(await h("그는 말했다.")).toBe("그는 말했어요.");
+    expect(await s("문제가 해결됐다.")).toBe("문제가 해결됐습니다.");
+    expect(await h("열심히 공부해")).toBe("열심히 공부해요");
+  });
+});
+
+describe("과거형 축약 (표면형 유지)", () => {
+  it("켰다 / 냈다 / 추웠다 / 친구였다", async () => {
+    expect(await h("그는 불을 켰다.")).toBe("그는 불을 켰어요.");
+    expect(await s("결과를 냈다.")).toBe("결과를 냈습니다.");
+    expect(await h("날씨가 추웠다.")).toBe("날씨가 추웠어요.");
+    expect(await h("그녀는 친구였다.")).toBe("그녀는 친구였어요.");
+    expect(await s("그녀는 친구였다.")).toBe("그녀는 친구였습니다.");
+    expect(await s("내일은 비가 오겠다.")).toBe("내일은 비가 오겠습니다.");
+  });
+});
+
+describe("불규칙 활용", () => {
+  it("르/ㅂ/ㅅ/ㅎ/으 불규칙", async () => {
+    expect(await h("그는 노래를 부른다.")).toBe("그는 노래를 불러요.");
+    expect(await s("모른다.")).toBe("모릅니다.");
+    expect(await h("집을 짓는다.")).toBe("집을 지어요.");
+    expect(await h("하얗다")).toBe("하얘요");
+    expect(await h("바쁘다")).toBe("바빠요");
+    expect(await h("돕는다")).toBe("도와요");
+    expect(await h("잡는다")).toBe("잡아요"); // ㅂ 규칙 동사
+    expect(await h("이 길은 좁다.")).toBe("이 길은 좁아요."); // ㅂ 규칙 형용사
+    expect(await h("그 사람은 정말 아름답다")).toBe("그 사람은 정말 아름다워요");
+  });
+
+  it("ㄹ 어간", async () => {
+    expect(await h("만든다")).toBe("만들어요");
+    expect(await s("만든다")).toBe("만듭니다");
+    expect(await s("길이 멀다.")).toBe("길이 멉니다.");
+    expect(await s("일이 힘들다.")).toBe("일이 힘듭니다.");
+  });
+});
+
+describe("명령/청유/의문 (v5)", () => {
+  it("받침 어간 명령: 먹어라 → 먹으세요", async () => {
+    expect(await h("빨리 먹어라")).toBe("빨리 먹으세요");
+    expect(await s("빨리 먹어라")).toBe("빨리 먹으십시오");
+    expect(await h("하지 마")).toBe("하지 마세요");
+  });
+
+  it("받침 어간 청유: 먹자 → 먹읍시다", async () => {
+    expect(await s("같이 먹자")).toBe("같이 먹읍시다");
+    expect(await s("만들자")).toBe("만듭시다");
+  });
+
+  it("의문: 가니 → 갑니까", async () => {
+    expect(await s("어디 가니?")).toBe("어디 갑니까?");
+    expect(await s("먹었니?")).toBe("먹었습니까?");
+    expect(await h("학생이니?")).toBe("학생이에요?");
+    expect(await s("학생이니?")).toBe("학생입니까?");
+  });
+
+  it("~지는 부정문으로 바꾸지 않음", async () => {
+    expect(await s("그래서 갔지")).toBe("그래서 갔지요");
+  });
+});
+
+describe("이다 (v5)", () => {
+  it("받침 없는 명사 / 거야 / 보조사로 분석된 이야", async () => {
+    expect(await h("친구이다")).toBe("친구예요");
+    expect(await s("그건 내 거야.")).toBe("그건 내 겁니다.");
+    expect(await h("그는 학생이야")).toBe("그는 학생이에요");
+  });
+
+  it("문장 중간 어미 + 인용", async () => {
+    expect(await h("나는 학생이다 그리고 너도 학생이다.")).toBe("나는 학생이에요 그리고 너도 학생이에요.");
+    expect(await s("정부는 이 사실을 밝혔다고 전했다.")).toBe("정부는 이 사실을 밝혔다고 전했습니다.");
   });
 });

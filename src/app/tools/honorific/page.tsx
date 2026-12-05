@@ -3,7 +3,7 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import {
   simpleHonorific,
-  diffSimpleHonorific,
+  diffText,
   DEFAULT_SIMPLE_RULES,
   type SimpleRule,
 } from "@/lib/honorific-simple";
@@ -19,6 +19,8 @@ export default function HonorificPage() {
   const [ready, setReady] = useState(false);
   const [customRules, setCustomRules] = useState<SimpleRule[]>(DEFAULT_SIMPLE_RULES);
   const [editingRules, setEditingRules] = useState(false);
+  const [autoConvert, setAutoConvert] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
@@ -28,7 +30,7 @@ export default function HonorificPage() {
   useEffect(() => {
     toHonorific("안녕하세요", "haeyo")
       .then(() => setReady(true))
-      .catch(() => {});
+      .catch(() => setLoadError(true));
   }, []);
 
   const handleConvert = useCallback(async () => {
@@ -40,21 +42,17 @@ export default function HonorificPage() {
     try {
       let result: string;
       if (mode === "simple") {
-        result = simpleHonorific(input, customRules);
-        setDiffResult(diffSimpleHonorific(input, customRules));
+        result = simpleHonorific(input, customRules, { auto: autoConvert });
       } else {
         result = await toHonorific(input, mode as HonorificLevel);
-        // diff는 간단 토큰 비교 사용
-        const src = tokenize(input);
-        const dst = tokenize(result);
-        setDiffResult(diffTokensArr(src, dst));
       }
+      setDiffResult(diffText(input, result));
       setOutput(result);
-    } catch (e: any) {
+    } catch (e) {
       setOutput("변환 오류: " + String(e));
       setDiffResult([]);
     }
-  }, [input, mode, customRules]);
+  }, [input, mode, customRules, autoConvert]);
 
   // 스크롤 동기화
   const onInputScroll = useCallback(() => {
@@ -135,9 +133,14 @@ export default function HonorificPage() {
         >
           🎩 합쇼체
         </button>
+        {mode !== "simple" && !ready && (
+          <span className="self-center text-xs text-gray-400">
+            {loadError ? "형태소 분석기를 불러오지 못했습니다" : "형태소 분석기 불러오는 중…"}
+          </span>
+        )}
         <button
           onClick={handleConvert}
-          disabled={!input.trim()}
+          disabled={!input.trim() || (mode !== "simple" && loadError)}
           className="ml-auto px-4 sm:px-5 py-2.5 bg-blue-600 text-white rounded-xl text-xs sm:text-sm font-medium hover:bg-blue-700 active:bg-blue-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           변환하기 →
@@ -147,7 +150,16 @@ export default function HonorificPage() {
       {/* 단순변환 규칙 편집 패널 */}
       {mode === "simple" && (
         <div className="mb-4">
-          <div className="flex items-center gap-2 mb-2">
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <label className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoConvert}
+                onChange={(e) => setAutoConvert(e.target.checked)}
+                className="accent-emerald-600"
+              />
+              받침 분석 자동 변환
+            </label>
             <button
               onClick={() => setEditingRules(!editingRules)}
               className="px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 active:bg-gray-100 transition-colors"
@@ -274,9 +286,10 @@ export default function HonorificPage() {
         <ul className="text-xs text-amber-700 space-y-1 list-disc list-inside">
           {mode === "simple" ? (
             <>
-              <li><strong>단순변환</strong>은 정규표현식 기반 치환으로, 빠르고 오프라인에서 동작합니다.</li>
-              <li>문맥을 분석하지 않으므로 완벽하지 않을 수 있습니다.</li>
-              <li>규칙 편집 버튼으로 치환 규칙을 직접 수정·추가할 수 있습니다.</li>
+              <li><strong>단순변환</strong>은 형태소 분석 없이 동작하며, 결과는 합쇼체(습니다/입니다)입니다.</li>
+              <li><strong>받침 분석 자동 변환</strong>은 &quot;…다&quot;로 끝나는 어절의 받침을 보고 어미를 고릅니다(갔다→갔습니다, 간다→갑니다, 멀다→멉니다).</li>
+              <li>받침 없는 &quot;…다&quot;(바다, 나보다 등)는 명사와 구분할 수 없어 일부 형용사만 바꿉니다. 필요한 표현은 규칙으로 추가하세요.</li>
+              <li>사용자 규칙은 자동 변환보다 먼저 적용됩니다.</li>
               <li><mark className="bg-amber-200 px-0.5 rounded">노란색 강조</mark>는 원문과 달라진 부분입니다.</li>
             </>
           ) : (
@@ -291,48 +304,4 @@ export default function HonorificPage() {
       </div>
     </div>
   );
-}
-
-// ── 토큰 비교 유틸 (해요체/합쇼체 모드용) ──
-
-function tokenize(text: string): string[] {
-  const tokens: string[] = [];
-  let buf = "";
-  for (const ch of text) {
-    if (/[가-힣a-zA-Z0-9]/.test(ch)) buf += ch;
-    else {
-      if (buf) { tokens.push(buf); buf = ""; }
-      tokens.push(ch);
-    }
-  }
-  if (buf) tokens.push(buf);
-  return tokens;
-}
-
-function diffTokensArr(src: string[], dst: string[]): { text: string; changed: boolean }[] {
-  const result: { text: string; changed: boolean }[] = [];
-  let si = 0, di = 0;
-  while (si < src.length && di < dst.length) {
-    if (src[si] === dst[di]) { result.push({ text: dst[di], changed: false }); si++; di++; }
-    else {
-      let found = false;
-      for (let ahead = 1; ahead <= 3 && si + ahead < src.length; ahead++) {
-        if (src[si + ahead] === dst[di]) {
-          for (let k = 0; k < ahead; k++) result.push({ text: src[si + k], changed: true });
-          si += ahead; found = true; break;
-        }
-      }
-      if (!found) {
-        for (let ahead = 1; ahead <= 3 && di + ahead < dst.length; ahead++) {
-          if (src[si] === dst[di + ahead]) {
-            for (let k = 0; k < ahead; k++) result.push({ text: dst[di + k], changed: true });
-            di += ahead; found = true; break;
-          }
-        }
-      }
-      if (!found) { result.push({ text: dst[di], changed: true }); si++; di++; }
-    }
-  }
-  while (di < dst.length) { result.push({ text: dst[di], changed: true }); di++; }
-  return result;
 }

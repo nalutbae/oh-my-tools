@@ -1,19 +1,26 @@
 /**
- * 단순 경어체 변환 라이브러리
+ * 단순 경어체 변환 라이브러리 (합쇼체)
  *
- * 정규표현식 기반 치환으로 평어를 경어체로 변환합니다.
- * Garu 형태소 분석기 없이 동작하며, 다른 메뉴에서도 import하여 사용할 수 있습니다.
+ * 형태소 분석기 없이 동작하며, 다른 메뉴에서도 import하여 사용할 수 있습니다.
  *
- * ⚠️ 핵심 설계 원칙:
- * - JavaScript의 \b는 한글에서 작동하지 않으므로, lookahead 패턴 사용
- * - 이미 경어체인 텍스트(습니다, 입니다 등)가 이중 변환되지 않도록
- *   (?<!니) 네거티브 룩비하인드로 "니다" 끝의 "다" 매칭을 차단
- * - 캐치올 규칙([가-힣]+다)을 사용하지 않고 구체적인 패턴만 등록
+ * 처리 순서
+ * 1. 사용자 규칙(정규표현식 치환)을 순서대로 적용합니다. — 예외·고유 표현용
+ * 2. 받침 분석 기반 자동 변환을 적용합니다.
+ *    "…다"로 끝나는 어절의 마지막 음절 받침을 보고 어미를 고릅니다.
+ *      ㅆ(갔다·있다·겠다) → 습니다,  는다 → 습니다,  ㄴ/ㄹ(간다·멀다) → ㅂ니다,
+ *      그 밖의 받침(좋다·없다) → 습니다,  이다 → 입니다,  하다 → 합니다
+ *    받침 없는 "…다"는 명사(바다, 나보다)와 구분할 수 없어 형용사 목록에 있는 것만 바꿉니다.
+ *    이미 "…니다"로 끝나는 어절은 건드리지 않으므로 여러 번 적용해도 결과가 같습니다.
+ *
+ * ⚠️ JavaScript의 \b는 한글에서 동작하지 않으므로 어절 끝은 WORD_END lookahead로 판정합니다.
+ *    문자열로 정규식을 쓸 때 \s는 반드시 "\\s"로 이스케이프해야 합니다.
  *
  * 사용법:
  *   import { simpleHonorific, DEFAULT_SIMPLE_RULES } from "@/lib/honorific-simple";
- *   const result = simpleHonorific("이다", DEFAULT_SIMPLE_RULES);
+ *   const result = simpleHonorific("나는 학생이다.", DEFAULT_SIMPLE_RULES);
  */
+
+import { JONG, jongOf, setLastJong, declarativeToHapsyo } from "./hangul";
 
 export interface SimpleRule {
   /** 검색 패턴 (정규표현식 문자열) */
@@ -24,119 +31,100 @@ export interface SimpleRule {
   description: string;
 }
 
+/** 규칙 패턴에서 쓰는 "어절 끝" 조건 (공백·문장부호·따옴표·괄호·줄끝) */
+export const WORD_END = "(?=[\\s,.?!;:'\"”’」』)\\]}…~]|$)";
+
 /**
- * 기본 단순 변환 규칙 세트
+ * 기본 사용자 규칙 세트
  *
- * ⚠️ 이중 변환 방지 원칙:
- * - 모든 "다" 끝 패턴에 (?<!니) 룩비하인드를 적용하여
- *   이미 경어체인 "~니다" 형태의 "다"가 매칭되지 않도록 차단
- * - 캐치올([가-힣]+다) 규칙을 사용하지 않고 구체적인 패턴만 등록
- *
- * 패턴 구조: 단어(?<!니)다(?=공백|구두점|문장끝)
+ * 일반적인 "…다" 어미는 아래 autoDeclarative() 가 받침을 분석해 자동 변환하므로
+ * 여기에는 자동 변환이 다루지 못하는 예외만 둡니다.
+ * 사용자 규칙은 자동 변환보다 먼저 실행되며, 결과가 "…니다"로 끝나면 자동 변환이 건드리지 않습니다.
  */
 export const DEFAULT_SIMPLE_RULES: SimpleRule[] = [
-  // ── 이다 계열 ──
-  { pattern: "이다(?=\s|[,.?!;:]|$)", replacement: "입니다", description: "이다 → 입니다" },
-
-  // ── 하다 계열 ──
-  { pattern: "한다(?=\s|[,.?!;:]|$)", replacement: "합니다", description: "한다 → 합니다" },
-  { pattern: "했다(?=\s|[,.?!;:]|$)", replacement: "했습니다", description: "했다 → 했습니다" },
-  { pattern: "하였다(?=\s|[,.?!;:]|$)", replacement: "하였습니다", description: "하였다 → 하였습니다" },
-  { pattern: "해라(?=\s|[,.?!;:]|$)", replacement: "하십시오", description: "해라 → 하십시오" },
-
-  // ── 있다/없다 ──
-  { pattern: "있다(?=\s|[,.?!;:]|$)", replacement: "있습니다", description: "있다 → 있습니다" },
-  { pattern: "없다(?=\s|[,.?!;:]|$)", replacement: "없습니다", description: "없다 → 없습니다" },
-  { pattern: "계시다(?=\s|[,.?!;:]|$)", replacement: "계십니다", description: "계시다 → 계십니다" },
-
-  // ── 과거형 ──
-  { pattern: "었다(?=\\s|[,.?!;:]|$)", replacement: "었습니다", description: "었다 → 었습니다" },
-  { pattern: "았다(?=\\s|[,.?!;:]|$)", replacement: "았습니다", description: "았다 → 았습니다" },
-  { pattern: "왔다(?=\\s|[,.?!;:]|$)", replacement: "왔습니다", description: "왔다 → 왔습니다" },
-
-  // ── 형용사 ──
-  { pattern: "좋다(?=\s|[,.?!;:]|$)", replacement: "좋습니다", description: "좋다 → 좋습니다" },
-  { pattern: "많다(?=\s|[,.?!;:]|$)", replacement: "많습니다", description: "많다 → 많습니다" },
-  { pattern: "크다(?=\s|[,.?!;:]|$)", replacement: "큽니다", description: "크다 → 큽니다" },
-  { pattern: "작다(?=\s|[,.?!;:]|$)", replacement: "작습니다", description: "작다 → 작습니다" },
-  { pattern: "새롭다(?=\s|[,.?!;:]|$)", replacement: "새롭습니다", description: "새롭다 → 새롭습니다" },
-  { pattern: "어렵다(?=\s|[,.?!;:]|$)", replacement: "어렵습니다", description: "어렵다 → 어렵습니다" },
-  { pattern: "쉽다(?=\s|[,.?!;:]|$)", replacement: "쉽습니다", description: "쉽다 → 쉽습니다" },
-  { pattern: "길다(?=\s|[,.?!;:]|$)", replacement: "깁니다", description: "길다 → 깁니다" },
-  { pattern: "짧다(?=\s|[,.?!;:]|$)", replacement: "짧습니다", description: "짧다 → 짧습니다" },
-  { pattern: "높다(?=\s|[,.?!;:]|$)", replacement: "높습니다", description: "높다 → 높습니다" },
-  { pattern: "낮다(?=\s|[,.?!;:]|$)", replacement: "낮습니다", description: "낮다 → 낮습니다" },
-  { pattern: "빠르다(?=\s|[,.?!;:]|$)", replacement: "빠릅니다", description: "빠르다 → 빠릅니다" },
-  { pattern: "느리다(?=\s|[,.?!;:]|$)", replacement: "느립니다", description: "느리다 → 느립니다" },
-  { pattern: "아름답다(?=\s|[,.?!;:]|$)", replacement: "아름답습니다", description: "아름답다 → 아름답습니다" },
-  { pattern: "위대하다(?=\s|[,.?!;:]|$)", replacement: "위대합니다", description: "위대하다 → 위대합니다" },
-  { pattern: "행복하다(?=\s|[,.?!;:]|$)", replacement: "행복합니다", description: "행복하다 → 행복합니다" },
-  { pattern: "건강하다(?=\s|[,.?!;:]|$)", replacement: "건강합니다", description: "건강하다 → 건강합니다" },
-
-  // ── 동사 ──
-  { pattern: "간다(?=\s|[,.?!;:]|$)", replacement: "갑니다", description: "간다 → 갑니다" },
-  { pattern: "온다(?=\s|[,.?!;:]|$)", replacement: "옵니다", description: "온다 → 옵니다" },
-  { pattern: "먹는다(?=\s|[,.?!;:]|$)", replacement: "먹습니다", description: "먹는다 → 먹습니다" },
-  { pattern: "만든다(?=\s|[,.?!;:]|$)", replacement: "만듭니다", description: "만든다 → 만듭니다" },
-  { pattern: "알겠다(?=\s|[,.?!;:]|$)", replacement: "알겠습니다", description: "알겠다 → 알겠습니다" },
-  { pattern: "모르겠다(?=\s|[,.?!;:]|$)", replacement: "모르겠습니다", description: "모르겠다 → 모르겠습니다" },
-  { pattern: "배운다(?=\s|[,.?!;:]|$)", replacement: "배웁니다", description: "배운다 → 배웁니다" },
-  { pattern: "읽는다(?=\s|[,.?!;:]|$)", replacement: "읽습니다", description: "읽는다 → 읽습니다" },
-  { pattern: "쓴다(?=\s|[,.?!;:]|$)", replacement: "씁니다", description: "쓴다 → 씁니다" },
-  { pattern: "본다(?=\s|[,.?!;:]|$)", replacement: "봅니다", description: "본다 → 봅니다" },
-  { pattern: "듣는다(?=\s|[,.?!;:]|$)", replacement: "듣습니다", description: "듣는다 → 듣습니다" },
-  { pattern: "생각한다(?=\s|[,.?!;:]|$)", replacement: "생각합니다", description: "생각한다 → 생각합니다" },
-  { pattern: "노력한다(?=\s|[,.?!;:]|$)", replacement: "노력합니다", description: "노력한다 → 노력합니다" },
-
-  // 
-  { pattern: "혔다(?=\s|[,.?!;:]|$)", replacement: "혔습니다", description: "밝혔다 → 밝혔습니다" },
-  { pattern: "렸다(?=\s|[,.?!;:]|$)", replacement: "렸습니다", description: "알렸다 → 알렸습니다" },
-  { pattern: "졌다(?=\s|[,.?!;:]|$)", replacement: "졌습니다", description: "이어졌다 → 이어졌습니다" },
-  { pattern: "아니다(?=\s|[,.?!;:]|$)", replacement: "아닙니다", description: "아니다 → 아닙니다" },
-  { pattern: "같다(?=\s|[,.?!;:]|$)", replacement: "같습니다", description: "같다 → 같습니다" },
-  { pattern: "드러난다(?=\s|[,.?!;:]|$)", replacement: "드러납니다", description: "드러난다 → 드러납니다" },
-  { pattern: "드러낸다(?=\s|[,.?!;:]|$)", replacement: "드러냅니다", description: "드러낸다 → 드러냅니다" },
-  { pattern: "준다(?=\s|[,.?!;:]|$)", replacement: "줍니다", description: "준다 → 줍니다" },
-  { pattern: "하다(?=\s|[,.?!;:]|$)", replacement: "합니다", description: "하다 → 합니다" },
-  { pattern: "보인다(?=\s|[,.?!;:]|$)", replacement: "보입니다", description: "보인다 → 보입니다" },
-  { pattern: "된다(?=\s|[,.?!;:]|$)", replacement: "됩니다", description: "된다 → 됩니다" },
-  { pattern: "이룬다(?=\s|[,.?!;:]|$)", replacement: "이룹니다", description: "이룬다 → 이룹니다" },
-
-  // 공백문자 제거
-  { pattern: "​​", replacement: "", description: "공백문자 제거" },
-
-  // ── 해요체 종결 ──
-  // ⚠️ "야→요" 규칙은 오변환 위험이 높아 제외 (예: "시야"→"시요")
-  // 문장 끝 "야"만 매칭하려면 더 정교한 문맥 분석이 필요함
-
-  // ── 의문형 ──
-  { pattern: "니\\?", replacement: "나요?", description: "~니? → ~나요?" },
-
-  // ── 청유/명령 ──
-  // ⚠️ "자→시다", "아라→세요", "어라→세요" 규칙은 오변환 위험이 높아 제외
-  // "자"는 명사 어미에 빈번 (사망자, 참가자, 이용자 등)
-  // "아라/어라"도 감정어 등과 충돌 가능
-  // 이들 패턴은 문맥 구분 없이는 안전하게 변환 불가
-
-  // ── 안전 캐치올: 일반 동사/형용사 어미 (니다 제외) ──
-  // (?<!니)다 → "습니다/입니다/합니" 뒤의 "다"는 매칭 안 함
-  // (?<=는|른|운|른|분) → 받침 있는 어간 + 다 패턴만 매칭
-  // ⚠️ 이 규칙은 가장 마지막에 실행되어야 함 (위 구체적 규칙이 우선)
-  { pattern: "([가-힣]{1,3}(?:는|른|운|심|감|적|성|력|도|적|법|책|일|말|것|수|게|데|고|면|지만))(?<!니)다(?=\s|[,.?!;:]|$)",
-    replacement: "$1습니다",
-    description: "~N다 → ~N습니다 (받침명사+다)" },
+  { pattern: "\\u200B", replacement: "", description: "폭 없는 공백 제거" },
+  { pattern: "해라" + WORD_END, replacement: "하십시오", description: "해라 → 하십시오" },
+  { pattern: "하자" + WORD_END, replacement: "합시다", description: "하자 → 합시다" },
 ];
 
+export interface SimpleOptions {
+  /** 받침 분석 기반 자동 어미 변환 사용 여부 (기본값 true) */
+  auto?: boolean;
+}
+
+/** 받침 없는 어간으로 끝나는 형용사 (사전형 "…다"가 문장에 그대로 쓰이는 것) */
+const VOWEL_ADJECTIVES = [
+  "크", "싸", "짜", "바쁘", "기쁘", "슬프", "아프", "예쁘", "나쁘", "고프", "비싸", "빠르",
+  "느리", "다르", "어리", "흐리", "게으르", "푸르", "바르", "이르", "그르", "드세",
+];
+
+/** "…니"로 끝나지만 의문형 어미가 아닌 명사 */
+const NI_NOUNS = ["언니", "머니"]; // 어머니·할머니·주머니 포함
+
 /**
- * 단순 정규표현식 치환으로 경어체 변환을 수행합니다.
+ * "…다"로 끝나는 어절 하나를 합쇼체로 바꿉니다. 바꿀 수 없으면 null.
+ *   갔다→갔습니다, 먹는다→먹습니다, 간다→갑니다, 멀다→멉니다, 좋다→좋습니다, 학생이다→학생입니다
+ */
+export function autoDeclarative(word: string): string | null {
+  if (!word.endsWith("다") || word.length < 2) return null;
+  const body = word.slice(0, -1);
+  const last = body.at(-1)!;
+
+  if (body.endsWith("니")) {
+    // 이미 합쇼체(…니다)인 경우는 그대로, "아니다"만 변환
+    return body.endsWith("아니") ? body.slice(0, -2) + "아닙니다" : null;
+  }
+  if (last === "이") return body.slice(0, -1) + "입니다"; // 이다 → 입니다
+  if (last === "하") return body.slice(0, -1) + "합니다"; // 하다 → 합니다
+  if (last === "시" && body.length >= 2) return body.slice(0, -1) + "십니다"; // 계시다 → 계십니다
+
+  const jong = jongOf(last);
+  if (jong === 0) {
+    // 받침 없는 "…다"는 명사+다(바다, 나보다)와 구분이 안 되므로 형용사 목록만 처리
+    const adj = VOWEL_ADJECTIVES.find((a) => (a.length === 1 ? body === a : body.endsWith(a)));
+    return adj ? declarativeToHapsyo(word) : null;
+  }
+  return declarativeToHapsyo(word);
+}
+
+/** "…니?" 의문형을 합쇼체로: 가니?→갑니까?, 먹었니?→먹었습니까? */
+function autoQuestion(word: string): string | null {
+  if (!word.endsWith("니") || word.length < 2) return null;
+  if (word === "니" || NI_NOUNS.some((n) => word.endsWith(n))) return null;
+  const body = word.slice(0, -1);
+  const jong = jongOf(body.at(-1));
+  if (jong < 0) return null;
+  if (jong === 0 || jong === JONG.L) return setLastJong(body, JONG.B) + "니까";
+  return body + "습니까";
+}
+
+const AUTO_DECL = new RegExp("([가-힣]+다)" + WORD_END, "gm");
+const AUTO_QUESTION = /([가-힣]+니)(?=\?)/gm;
+
+/** 받침 분석 기반 자동 변환 */
+export function autoHonorific(text: string): string {
+  return text
+    .replace(AUTO_DECL, (m, w: string) => autoDeclarative(w) ?? m)
+    .replace(AUTO_QUESTION, (m, w: string) => autoQuestion(w) ?? m);
+}
+
+/**
+ * 단순 경어체(합쇼체) 변환을 수행합니다.
+ * 사용자 규칙(정규표현식)을 먼저 적용한 뒤, 받침 분석 기반 자동 변환을 적용합니다.
  *
  * @param text 변환할 텍스트
  * @param rules 치환 규칙 배열 (기본값: DEFAULT_SIMPLE_RULES)
+ * @param options auto: 자동 어미 변환 사용 여부
  * @returns 변환된 텍스트
  */
-export function simpleHonorific(text: string, rules: SimpleRule[] = DEFAULT_SIMPLE_RULES): string {
+export function simpleHonorific(
+  text: string,
+  rules: SimpleRule[] = DEFAULT_SIMPLE_RULES,
+  options: SimpleOptions = {},
+): string {
   let result = text;
   for (const rule of rules) {
+    if (!rule.pattern) continue;
     try {
       const regex = new RegExp(rule.pattern, "gm");
       result = result.replace(regex, rule.replacement);
@@ -144,7 +132,7 @@ export function simpleHonorific(text: string, rules: SimpleRule[] = DEFAULT_SIMP
       // 잘못된 정규표현식은 스킵
     }
   }
-  return result;
+  return options.auto === false ? result : autoHonorific(result);
 }
 
 /**
@@ -155,9 +143,14 @@ export function simpleHonorific(text: string, rules: SimpleRule[] = DEFAULT_SIMP
 export function diffSimpleHonorific(
   text: string,
   rules: SimpleRule[] = DEFAULT_SIMPLE_RULES,
+  options: SimpleOptions = {},
 ): { text: string; changed: boolean }[] {
-  const result = simpleHonorific(text, rules);
-  return diffTokens(tokenize(text), tokenize(result));
+  return diffText(text, simpleHonorific(text, rules, options));
+}
+
+/** 두 텍스트를 어절 토큰 단위로 비교해 바뀐 부분을 표시합니다. */
+export function diffText(before: string, after: string): { text: string; changed: boolean }[] {
+  return diffTokens(tokenize(before), tokenize(after));
 }
 
 // ── 내부 유틸리티 ──
