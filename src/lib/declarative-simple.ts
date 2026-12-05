@@ -15,6 +15,8 @@
  *   const result = simpleDeclarative("있습니다", DEFAULT_DECLARATIVE_RULES);
  */
 
+import { diffText, type DiffSegment } from "./diff";
+
 export interface DeclarativeRule {
   /** 검색 패턴 (정규표현식 문자열) */
   pattern: string;
@@ -132,55 +134,6 @@ export function simpleDeclarative(text: string, rules: DeclarativeRule[] = DEFAU
 export function diffSimpleDeclarative(
   text: string,
   rules: DeclarativeRule[] = DEFAULT_DECLARATIVE_RULES,
-): { text: string; changed: boolean }[] {
-  const result = simpleDeclarative(text, rules);
-  return diffTokens(tokenize(text), tokenize(result));
-}
-
-// ── 내부 유틸리티 ──
-
-function tokenize(text: string): string[] {
-  const tokens: string[] = [];
-  let buf = "";
-  for (const ch of text) {
-    if (/[가-힣a-zA-Z0-9]/.test(ch)) {
-      buf += ch;
-    } else {
-      if (buf) { tokens.push(buf); buf = ""; }
-      tokens.push(ch);
-    }
-  }
-  if (buf) tokens.push(buf);
-  return tokens;
-}
-
-function diffTokens(
-  src: string[],
-  dst: string[],
-): { text: string; changed: boolean }[] {
-  const result: { text: string; changed: boolean }[] = [];
-  let si = 0, di = 0;
-  while (si < src.length && di < dst.length) {
-    if (src[si] === dst[di]) { result.push({ text: dst[di], changed: false }); si++; di++; }
-    else {
-      let found = false;
-      for (let ahead = 1; ahead <= 3 && si + ahead < src.length; ahead++) {
-        if (src[si + ahead] === dst[di]) {
-          for (let k = 0; k < ahead; k++) result.push({ text: src[si + k], changed: true });
-          si += ahead; found = true; break;
-        }
-      }
-      if (!found) {
-        for (let ahead = 1; ahead <= 3 && di + ahead < dst.length; ahead++) {
-          if (src[si] === dst[di + ahead]) {
-            for (let k = 0; k < ahead; k++) result.push({ text: dst[di + k], changed: true });
-            di += ahead; found = true; break;
-          }
-        }
-      }
-      if (!found) { result.push({ text: dst[di], changed: true }); si++; di++; }
-    }
-  }
-  while (di < dst.length) { result.push({ text: dst[di], changed: true }); di++; }
-  return result;
+): DiffSegment[] {
+  return diffText(text, simpleDeclarative(text, rules));
 }

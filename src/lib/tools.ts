@@ -64,3 +64,10 @@ export const tools: Tool[] = [
     href: "/tools/date-convert",
   },
 ];
+
+/** 도구 페이지의 <title>·설명 (각 도구의 layout.tsx에서 사용) */
+export function toolMetadata(id: string): { title: string; description: string } {
+  const tool = tools.find((t) => t.id === id);
+  if (!tool) throw new Error(`알 수 없는 도구: ${id}`);
+  return { title: tool.name, description: `${tool.name} — ${tool.description}` };
+}

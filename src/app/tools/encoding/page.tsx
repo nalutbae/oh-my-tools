@@ -1,41 +1,35 @@
 "use client";
 
-import { useState } from "react";
-import { encodingMethods, transform, type Direction } from "@/lib/encodings";
+import { useMemo, useState } from "react";
+import { encodingMethods, transform, ERROR_PREFIX, type Direction } from "@/lib/encodings";
 
 export default function EncodingPage() {
   const [input, setInput] = useState("");
-  const [output, setOutput] = useState("");
   const [methodId, setMethodId] = useState<string>("url");
   const [direction, setDirection] = useState<Direction>("encode");
-  const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
   const selectedMethod = encodingMethods.find((m) => m.id === methodId)!;
 
-  const handleTransform = () => {
-    if (!input) { setOutput(""); setError(""); return; }
-    const result = transform(methodId, direction, input);
-    if (result.startsWith("❌")) { setError(result); setOutput(""); }
-    else { setOutput(result); setError(""); }
-  };
+  // 입력이 바뀌면 바로 변환 (버튼 없이 실시간)
+  const result = useMemo(() => (input ? transform(methodId, direction, input) : ""), [input, methodId, direction]);
+  const error = result.startsWith(ERROR_PREFIX) ? result : "";
+  const output = error ? "" : result;
 
   const displayedValue = !input
     ? (direction === "encode" ? selectedMethod.encodeExample : selectedMethod.decodeExample)
     : (error || output);
 
   const copyOutput = async () => {
-    if (!displayedValue) return;
-    try { await navigator.clipboard.writeText(displayedValue); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    if (!output) return;
+    try { await navigator.clipboard.writeText(output); setCopied(true); setTimeout(() => setCopied(false), 1500); }
     catch { /* ignore */ }
   };
 
+  // 방향을 바꾸면서 결과를 새 입력으로 넘깁니다 (오류일 때는 입력 유지)
   const swapDirection = () => {
-    setDirection((prev) => {
-      const next = prev === "encode" ? "decode" : "encode";
-      setInput(output); setOutput(input); return next;
-    });
-    setError("");
+    if (output) setInput(output);
+    setDirection((prev) => (prev === "encode" ? "decode" : "encode"));
   };
 
   return (
@@ -49,7 +43,7 @@ export default function EncodingPage() {
         <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-2 sm:mb-2.5">📋 인코딩 방식</label>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-1.5 sm:gap-2">
           {encodingMethods.map((m) => (
-            <button key={m.id} onClick={() => { setMethodId(m.id); setError(""); }}
+            <button key={m.id} onClick={() => setMethodId(m.id)}
               className={`text-left px-2 sm:px-3 py-2.5 rounded-lg border text-xs sm:text-sm transition-colors ${
                 methodId === m.id ? "border-blue-400 bg-blue-50 text-blue-700 font-semibold"
                 : "border-gray-200 hover:border-gray-300 hover:bg-gray-50 active:bg-gray-100 text-gray-700"}`}>
@@ -65,7 +59,7 @@ export default function EncodingPage() {
             direction === "encode" ? "text-blue-600 bg-blue-50 border-blue-200" : "border-gray-200 text-gray-500 hover:bg-gray-50 active:bg-gray-100"}`}>
           🔒 인코딩
         </button>
-        <button onClick={swapDirection} className="text-gray-400 hover:text-gray-600 p-1.5 sm:p-2 rounded-lg transition-colors" title="입출력 교환">↔️</button>
+        <button onClick={swapDirection} className="text-gray-400 hover:text-gray-600 p-1.5 sm:p-2 rounded-lg transition-colors" title="결과를 입력으로 옮기고 방향 바꾸기" aria-label="입출력 교환">↔️</button>
         <button onClick={() => setDirection("decode")}
           className={`px-3 sm:px-4 py-2.5 rounded-lg border text-xs sm:text-sm font-semibold transition-colors ${
             direction === "decode" ? "text-green-600 bg-green-50 border-green-200" : "border-gray-200 text-gray-500 hover:bg-gray-50 active:bg-gray-100"}`}>
@@ -82,10 +76,6 @@ export default function EncodingPage() {
           <textarea value={input} onChange={(e) => setInput(e.target.value)}
             placeholder={direction === "encode" ? selectedMethod.encodePlaceholder : selectedMethod.decodePlaceholder}
             className="w-full flex-1 min-h-[200px] sm:min-h-[260px] px-3 sm:px-4 py-2.5 sm:py-3 border border-gray-200 rounded-xl bg-white text-gray-800 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 resize-y" />
-          <button onClick={handleTransform}
-            className="mt-2 sm:mt-3 px-4 sm:px-5 py-2.5 bg-blue-600 text-white text-xs sm:text-sm font-semibold rounded-xl hover:bg-blue-700 active:bg-blue-800 transition-colors">
-            {direction === "encode" ? "🔒 인코딩 실행" : "🔓 디코딩 실행"}
-          </button>
         </div>
 
         <div className="flex flex-col">
@@ -93,7 +83,7 @@ export default function EncodingPage() {
             <span>{!input ? (direction === "encode" ? "💡 예시" : "💡 예시 디코딩") : (direction === "encode" ? "🔒 결과" : "📝 디코딩 결과")}</span>
             <div className="flex items-center gap-1">
               {copied && <span className="text-xs text-green-600 bg-green-50 px-2 py-0.5 rounded">✅ 복사됨</span>}
-              <button onClick={copyOutput} disabled={!displayedValue}
+              <button onClick={copyOutput} disabled={!output}
                 className="text-xs text-gray-400 hover:text-blue-600 px-2 py-1.5 rounded-lg hover:bg-blue-50 active:bg-blue-100 transition-colors disabled:opacity-40">📋 복사</button>
             </div>
           </label>
@@ -113,16 +103,7 @@ export default function EncodingPage() {
           ℹ️ {selectedMethod.label} — {direction === "encode" ? "인코딩" : "디코딩"}
         </h3>
         <p className="text-xs sm:text-sm text-gray-500 leading-relaxed">
-          {methodId === "url" && "URL 인코딩: 특수문자와 한글을 %XX 형태로 변환합니다."}
-          {methodId === "url-all" && "URL 인코딩 (전체): 모든 문자를 %XX 형태로 변환합니다."}
-          {methodId === "base64" && "Base64: 바이너리 데이터를 ASCII 문자열로 인코딩합니다."}
-          {methodId === "base64url" && "Base64URL: URL에 안전한 Base64 변형입니다."}
-          {methodId === "html" && "HTML Entity: 특수문자를 HTML 엔티티로 변환합니다."}
-          {methodId === "unicode-escape" && "Unicode Escape: 비ASCII 문자를 \\uXXXX 형태로 표현합니다."}
-          {methodId === "hex" && "HEX: 각 문자를 16진수로 표현합니다."}
-          {methodId === "binary" && "Binary: 각 문자를 2진수로 표현합니다."}
-          {methodId === "rot13" && "ROT13: 알파벳을 13글자씩 회전합니다."}
-          {methodId === "md5" && "MD5: 128비트 단방향 해시입니다."}
+          {selectedMethod.description}
         </p>
       </div>
     </div>

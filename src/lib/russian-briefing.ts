@@ -7,13 +7,15 @@
  * 변환 파이프라인:
  * 1. injectQuestionTitles: 상단 질문 제목을 하단 질문 앞에 <제목> 형태로 삽입
  * 2. 정규식 치환: DEFAULT_BRIEFING_RULES + DEFAULT_SIMPLE_RULES 적용
+ * 3. 경어체 자동 변환: autoHonorific (받침 분석으로 "…다" → "…습니다")
  *
  * 사용법:
  *   import { simpleBriefing, DEFAULT_BRIEFING_RULES } from "@/lib/russian-briefing";
  *   const result = simpleBriefing("공격이 있었다", DEFAULT_BRIEFING_RULES);
  */
 
-import { DEFAULT_SIMPLE_RULES, type SimpleRule } from "@/lib/honorific-simple";
+import { DEFAULT_SIMPLE_RULES, autoHonorific, type SimpleRule } from "@/lib/honorific-simple";
+import { diffText, type DiffSegment } from "@/lib/diff";
 
 /** 어미 경계 lookahead */
 const EOW = "(?=\\s|[,.?!;:]|$)";
@@ -73,7 +75,7 @@ function injectQuestionTitles(text: string): string {
   const betweenMarkers = text.slice(firstMarker.endIndex, lastMarker.index);
   const lines = betweenMarkers.split('\n');
   
-  let questionTitles: string[] = [];
+  const questionTitles: string[] = [];
   let collecting = false;
   for (const line of lines) {
     const trimmed = line.trim();
@@ -149,50 +151,29 @@ function injectQuestionTitles(text: string): string {
   return cleaned;
 }
 
+/** 규칙 치환 + 경어체 자동 변환 (질문 제목 삽입 전 단계) */
+function replaceAndHonorify(text: string, rules: SimpleRule[]): string {
+  const allRules = [...rules, ...DEFAULT_SIMPLE_RULES];
+  const replaced = applyMatches(text, selectMatches(findMatches(text, allRules)));
+  return autoHonorific(replaced);
+}
+
 export function simpleBriefing(
   text: string,
   rules: SimpleRule[] = DEFAULT_BRIEFING_RULES,
 ): string {
-  // 1. 정규식 치환 먼저 적용 (목차→구분표시, 경어체 등)
-  const allRules = [...rules, ...DEFAULT_SIMPLE_RULES];
-  const matches = findMatches(text, allRules);
-  const selected = selectMatches(matches);
-  const replaced = applyMatches(text, selected);
+  // 1. 정규식 치환 + 경어체 변환
   // 2. 구조적 전처리: 제목을 질문 섹션에 삽입 (정규식 치환 후)
-  return injectQuestionTitles(replaced);
+  return injectQuestionTitles(replaceAndHonorify(text, rules));
 }
 
+/** 원문과 비교해 바뀐 부분을 표시합니다. (질문 제목 재배치는 비교 대상에서 제외) */
 export function diffSimpleBriefing(
   text: string,
   rules: SimpleRule[] = DEFAULT_BRIEFING_RULES,
-): { text: string; changed: boolean }[] {
+): DiffSegment[] {
   if (text === "") return [];
-
-  // 정규식 치환 diff를 원본 텍스트 기준으로 생성
-  const allRules = [...rules, ...DEFAULT_SIMPLE_RULES];
-  const matches = findMatches(text, allRules);
-  const selected = selectMatches(matches);
-
-  if (selected.length === 0) {
-    return [{ text, changed: false }];
-  }
-
-  const result: { text: string; changed: boolean }[] = [];
-  let pos = 0;
-
-  for (const sel of selected) {
-    if (sel.start > pos) {
-      result.push({ text: text.slice(pos, sel.start), changed: false });
-    }
-    result.push({ text: sel.replacement, changed: true });
-    pos = sel.end;
-  }
-
-  if (pos < text.length) {
-    result.push({ text: text.slice(pos), changed: false });
-  }
-
-  return result;
+  return diffText(text, replaceAndHonorify(text, rules));
 }
 
 interface Match {
@@ -208,6 +189,7 @@ function findMatches(text: string, rules: SimpleRule[]): Match[] {
 
   for (let ri = 0; ri < rules.length; ri++) {
     const rule = rules[ri];
+    if (!rule.pattern) continue;
     let regex: RegExp;
     try {
       regex = new RegExp(rule.pattern, "gm");
@@ -217,6 +199,8 @@ function findMatches(text: string, rules: SimpleRule[]): Match[] {
 
     let m: RegExpExecArray | null;
     while ((m = regex.exec(text)) !== null) {
+      // 빈 문자열 매칭은 치환할 것이 없으며, 그대로 두면 무한 루프가 됩니다
+      if (m[0].length === 0) { regex.lastIndex++; continue; }
       let replacement: string;
       try {
         const singleRegex = new RegExp(rule.pattern);

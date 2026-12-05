@@ -6,8 +6,8 @@
 
 export type PlainLevel = "plain";
 
-// 재사용: honorific.ts 의 공용 함수들 ----
-type GToken = { text: string; pos: string; start: number; end: number };
+import type { Garu } from "garu-ko";
+import { analyzeEojeols, loadGaru, setGaru, type GToken } from "./garu";
 
 function decompose(ch: string) {
   const c = ch.charCodeAt(0);
@@ -17,31 +17,6 @@ function decompose(ch: string) {
 }
 function compose(cho: number, jung: number, jong: number) {
   return String.fromCharCode(0xac00 + cho * 588 + jung * 28 + jong);
-}
-function getJong(ch: string) { return decompose(ch)?.jong ?? -1; }
-function getJung(ch: string) { return decompose(ch)?.jung ?? -1; }
-
-function pickAeo(last: string): "아" | "어" {
-  return [0, 2, 8, 9, 10, 11, 12].includes(getJung(last)) ? "아" : "어";
-}
-
-function contract(stem: string): string {
-  if (!stem) return "";
-  if (stem.endsWith("하")) return stem.slice(0, -1) + "해";
-  const special: Record<string, string> = { 가: "가", 오: "와", 보: "봐", 주: "줘", 되: "돼" };
-  if (special[stem]) return special[stem];
-  const last = stem[stem.length - 1];
-  const ao = pickAeo(last);
-  if (getJong(last) > 0) return stem + ao;
-  const d = decompose(last);
-  if (!d) return stem + ao;
-  const sj = d.jung, tj = ao === "아" ? 0 : 4;
-  if (sj === tj) return stem;
-  if (sj === 8 && tj === 0) return stem.slice(0, -1) + compose(d.cho, 9, 0);
-  if (sj === 13 && tj === 4) return stem.slice(0, -1) + compose(d.cho, 14, 0);
-  if (sj === 18 && tj === 4) return stem.slice(0, -1) + compose(d.cho, 4, 0);
-  if (sj === 20 && tj === 4) return stem.slice(0, -1) + compose(d.cho, 6, 0);
-  return stem + ao;
 }
 
 // ── 과거형 사전 ──
@@ -180,7 +155,7 @@ function convertPlain(ts: GToken[]): string | null {
   const p = splitVerbPlain(ts);
   if (!p || !p.stem || !p.ef) return null;
 
-  const { stem, ep, ef, prefix, trailing, hasAux, auxStem, pos: verbPos, hasPast, hasFuture } = p;
+  const { stem, ep, ef, prefix, trailing, pos: verbPos, hasPast, hasFuture } = p;
 
   switch (ef) {
     case "ㅂ니다":
@@ -205,48 +180,15 @@ function convertPlain(ts: GToken[]): string | null {
   }
 }
 
-// ── Garu 관리 ──
-let _garu: any = null;
-let _garuPromise: Promise<any> | null = null;
-
-async function ensureGaru() {
-  if (_garu) return _garu;
-  if (!_garuPromise) {
-    const { Garu } = await import("garu-ko");
-    _garuPromise = Garu.load();
-  }
-  _garu = await _garuPromise;
-  return _garu;
-}
-
-export function setGaruInstance(instance: any) { _garu = instance; }
-
-function tok(s: any): GToken[] {
-  return s.tokens.map((t: any) => ({
-    text: t.text, pos: t.pos, start: t.start ?? 0, end: t.end ?? 0,
-  }));
-}
-
-function group(ts: GToken[]): GToken[][] {
-  const gs: GToken[][] = [];
-  let cur: GToken[] = [];
-  let cs = -1, ce = -1;
-  for (const t of ts) {
-    if (cur.length === 0) { cur = [t]; cs = t.start; ce = t.end; }
-    else if (t.start === cs && t.end === ce) cur.push(t);
-    else { gs.push(cur); cur = [t]; cs = t.start; ce = t.end; }
-  }
-  if (cur.length) gs.push(cur);
-  return gs;
-}
+// ── Garu 연동 ──
+export function setGaruInstance(instance: Garu) { setGaru(instance); }
 
 function convertSentence(text: string): string {
   // 먼저 대명사 치환
   const replaced = replaceHonorificPronouns(text);
 
   // 분석
-  const ts = tok(_garu.analyze(replaced));
-  const ejs = group(ts);
+  const ejs = analyzeEojeols(replaced);
 
   let result = "";
   let pos = 0;
@@ -267,11 +209,11 @@ function convertSentence(text: string): string {
 }
 
 export async function toPlainSpoken(text: string): Promise<string> {
-  _garu = await ensureGaru();
+  await loadGaru();
   return convertSentence(text);
 }
 
+/** loadGaru() 또는 setGaruInstance()로 미리 초기화한 뒤 사용합니다. */
 export function toPlainSpokenSync(text: string): string {
-  if (!_garu) throw new Error("Garu not initialized");
   return convertSentence(text);
 }

@@ -21,6 +21,9 @@
  */
 
 import { JONG, jongOf, setLastJong, declarativeToHapsyo } from "./hangul";
+import { diffText, type DiffSegment } from "./diff";
+
+export { diffText };
 
 export interface SimpleRule {
   /** 검색 패턴 (정규표현식 문자열) */
@@ -144,74 +147,6 @@ export function diffSimpleHonorific(
   text: string,
   rules: SimpleRule[] = DEFAULT_SIMPLE_RULES,
   options: SimpleOptions = {},
-): { text: string; changed: boolean }[] {
+): DiffSegment[] {
   return diffText(text, simpleHonorific(text, rules, options));
-}
-
-/** 두 텍스트를 어절 토큰 단위로 비교해 바뀐 부분을 표시합니다. */
-export function diffText(before: string, after: string): { text: string; changed: boolean }[] {
-  return diffTokens(tokenize(before), tokenize(after));
-}
-
-// ── 내부 유틸리티 ──
-
-function tokenize(text: string): string[] {
-  const tokens: string[] = [];
-  let buf = "";
-  for (const ch of text) {
-    if (/[가-힣a-zA-Z0-9]/.test(ch)) {
-      buf += ch;
-    } else {
-      if (buf) { tokens.push(buf); buf = ""; }
-      tokens.push(ch);
-    }
-  }
-  if (buf) tokens.push(buf);
-  return tokens;
-}
-
-function diffTokens(
-  src: string[],
-  dst: string[],
-): { text: string; changed: boolean }[] {
-  const result: { text: string; changed: boolean }[] = [];
-  let si = 0;
-  let di = 0;
-  while (si < src.length && di < dst.length) {
-    if (src[si] === dst[di]) {
-      result.push({ text: dst[di], changed: false });
-      si++;
-      di++;
-    } else {
-      let found = false;
-      for (let ahead = 1; ahead <= 3 && si + ahead < src.length; ahead++) {
-        if (src[si + ahead] === dst[di]) {
-          for (let k = 0; k < ahead; k++) result.push({ text: src[si + k], changed: true });
-          si += ahead;
-          found = true;
-          break;
-        }
-      }
-      if (!found) {
-        for (let ahead = 1; ahead <= 3 && di + ahead < dst.length; ahead++) {
-          if (src[si] === dst[di + ahead]) {
-            for (let k = 0; k < ahead; k++) result.push({ text: dst[di + k], changed: true });
-            di += ahead;
-            found = true;
-            break;
-          }
-        }
-      }
-      if (!found) {
-        result.push({ text: dst[di], changed: true });
-        si++;
-        di++;
-      }
-    }
-  }
-  while (di < dst.length) {
-    result.push({ text: dst[di], changed: true });
-    di++;
-  }
-  return result;
 }

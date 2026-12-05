@@ -48,12 +48,10 @@ function highlightDiff(original: string, replaced: string): string {
   return html;
 }
 
-function countReplacements(text: string, pattern: string, flags: string): number {
-  try {
-    const re = new RegExp(pattern, flags); let count = 0; re.lastIndex = 0;
-    while (re.exec(text) !== null) { count++; if (!re.global) break; }
-    return count;
-  } catch { return 0; }
+function countReplacements(text: string, regex: RegExp): number {
+  if (!regex.global) return regex.test(text) ? 1 : 0;
+  // matchAll은 빈 문자열 매칭에서도 lastIndex를 자동으로 진행시켜 무한 루프가 생기지 않습니다
+  return Array.from(text.matchAll(regex)).length;
 }
 
 export default function RegexPage() {
@@ -82,7 +80,7 @@ export default function RegexPage() {
       const regex = new RegExp(pattern, flags);
       const replaced = input.replace(regex, replacement);
       setOutput(replaced); setDiffHtml(highlightDiff(input, replaced));
-      setMatchCount(countReplacements(input, pattern, flags)); setError("");
+      setMatchCount(countReplacements(input, new RegExp(pattern, flags))); setError("");
     } catch (err) {
       setError(`정규식 오류: ${err instanceof Error ? err.message : String(err)}`);
     }

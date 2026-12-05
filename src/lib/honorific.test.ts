@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll } from "vitest";
+import type { Garu } from "garu-ko";
 import { toHonorific, setGaruInstance } from "./honorific";
 
-let garu: unknown;
+let garu: Garu;
 
 beforeAll(async () => {
   const { Garu } = await import("garu-ko");

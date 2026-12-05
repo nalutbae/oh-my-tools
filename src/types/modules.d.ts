@@ -21,6 +21,7 @@ declare module "lunar-javascript" {
 }
 
 declare module "jalaali-js" {
+  export function isValidJalaaliDate(jy: number, jm: number, jd: number): boolean;
   export function toJalaali(
     gy: number,
     gm: number,

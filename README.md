@@ -1,36 +1,37 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# oh-my-tool
 
-## Getting Started
+자주 쓰는 텍스트·이미지·날짜 도구를 한 곳에 모은 웹 앱입니다. 모든 처리는 브라우저 안에서 이루어지며 입력한 내용은 서버로 전송되지 않습니다.
 
-First, run the development server:
+| 도구 | 설명 |
+| --- | --- |
+| 경어체 변환 | 반말·평문을 높임말로 (단순변환 / 해요체 / 합쇼체) |
+| 평서문 변환 | 존댓말을 평어체(~다/~는다)로 |
+| 러시아 대변인 브리핑 | 단어 치환 + 경어체로 브리핑 문체 흉내 |
+| 글자수 체크 | 글자·공백 제외·UTF-8 바이트·줄·단어 수 |
+| 정규식 치환 | 패턴 매칭·치환과 변경 비교 |
+| 인코딩 / 디코딩 | URL, Base64, HTML Entity, HEX, Binary, MD5 등 (UTF-8 기준) |
+| 이미지 리사이즈 | 프리셋·직접 입력 크기, PNG/JPG/WebP 변환 |
+| 날짜 변환 | 양력·음력(윤달 포함)·페르시아력 상호 변환 |
+
+## 개발
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev     # http://localhost:3000
+npm test        # 단위 테스트 (vitest)
+npm run lint
+npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 구조
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `src/app/tools/<도구>/` — 도구별 페이지
+- `src/lib/` — 변환 로직 (UI와 분리되어 있어 테스트·재사용 가능)
+  - `hangul.ts` — 한글 음절 분해·조합, 용언 활용(불규칙 포함)
+  - `honorific.ts` / `plain.ts` — Garu 형태소 분석 기반 경어체·평서문 변환
+  - `honorific-simple.ts` / `declarative-simple.ts` — 형태소 분석 없는 규칙 기반 변환
+  - `garu.ts` — Garu 형태소 분석기 공용 로더
+  - `diff.ts` — 변경 강조용 토큰 diff (Myers)
+- `src/components/converter/` — 변환 도구 공용 UI (입출력 패널, 규칙 편집기)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+한국어 형태소 분석에는 [garu-ko](https://www.npmjs.com/package/garu-ko)를 사용합니다.

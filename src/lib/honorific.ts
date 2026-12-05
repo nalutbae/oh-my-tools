@@ -20,9 +20,10 @@ import {
   declarativeToHapsyo,
 } from "./hangul";
 
-export type HonorificLevel = "haeyo" | "hapsyo";
+import type { Garu } from "garu-ko";
+import { analyzeEojeols, loadGaru, setGaru, type GToken } from "./garu";
 
-type GToken = { text: string; pos: string; start: number; end: number };
+export type HonorificLevel = "haeyo" | "hapsyo";
 
 const PUNCT_POS = new Set(["SF", "SP", "SS", "SE", "SO", "SW"]);
 const PRED_POS = new Set(["VV", "VA", "VX", "XSV", "XSA", "VCP", "VCN"]);
@@ -256,41 +257,11 @@ function convertEojeol(ej: GToken[], surface: string, level: HonorificLevel, sen
   return null;
 }
 
-// ── Garu 관리 ──
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Garu = any;
-let _garu: Garu = null;
-let _garuPromise: Promise<Garu> | null = null;
-
-async function ensureGaru() {
-  if (_garu) return _garu;
-  if (!_garuPromise) {
-    _garuPromise = import("garu-ko").then(({ Garu }) => Garu.load());
-  }
-  _garu = await _garuPromise;
-  return _garu;
-}
-
-export function setGaruInstance(instance: Garu) { _garu = instance; }
-
-function tok(s: Garu): GToken[] {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return s.tokens.map((t: any) => ({ text: t.text, pos: t.pos, start: t.start ?? 0, end: t.end ?? 0 }));
-}
-
-/** 같은 어절(동일 start/end)에 속한 형태소끼리 묶습니다. */
-function group(ts: GToken[]): GToken[][] {
-  const gs: GToken[][] = [];
-  for (const t of ts) {
-    const cur = gs.at(-1);
-    if (cur && cur[0].start === t.start && cur[0].end === t.end) cur.push(t);
-    else gs.push([t]);
-  }
-  return gs;
-}
+// ── Garu 연동 ──
+export function setGaruInstance(instance: Garu) { setGaru(instance); }
 
 function convertSentence(text: string, level: HonorificLevel): string {
-  const ejs = group(tok(_garu.analyze(text)));
+  const ejs = analyzeEojeols(text);
   let result = "";
   let pos = 0;
 
@@ -314,11 +285,11 @@ function convertSentence(text: string, level: HonorificLevel): string {
 }
 
 export async function toHonorific(text: string, level: HonorificLevel): Promise<string> {
-  _garu = await ensureGaru();
+  await loadGaru();
   return convertSentence(text, level);
 }
 
+/** loadGaru() 또는 setGaruInstance()로 미리 초기화한 뒤 사용합니다. */
 export function toHonorificSync(text: string, level: HonorificLevel): string {
-  if (!_garu) throw new Error("Garu not initialized");
   return convertSentence(text, level);
 }

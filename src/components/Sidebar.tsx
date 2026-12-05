@@ -21,10 +21,11 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-3 space-y-1 overflow-auto">
+      <nav aria-label="도구 목록" className="flex-1 p-3 space-y-1 overflow-auto">
         {/* 홈 */}
         <Link
           href="/"
+          aria-current={pathname === "/" ? "page" : undefined}
           className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
             pathname === "/"
               ? "bg-blue-50 text-blue-700"
@@ -44,6 +45,7 @@ export function Sidebar() {
             <Link
               key={tool.id}
               href={tool.href}
+              aria-current={isActive ? "page" : undefined}
               className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                 isActive
                   ? "bg-blue-50 text-blue-700"

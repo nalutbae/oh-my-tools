@@ -12,18 +12,56 @@ export interface EncodingMethod {
   encodeExample: string;
   /** 디코딩 결과 예시 (짧은 텍스트) */
   decodeExample: string;
+  /** 안내 문구 */
+  description: string;
   encode: (text: string) => string;
   decode: (text: string) => string;
 }
+
+export const ERROR_PREFIX = "❌";
 
 function tryCatch(fn: (s: string) => string): (s: string) => string {
   return (s: string) => {
     try {
       return fn(s);
     } catch {
-      return "❌ 변환 실패 — 입력이 유효하지 않습니다";
+      return `${ERROR_PREFIX} 변환 실패 — 입력이 유효하지 않습니다`;
     }
   };
+}
+
+// ── UTF-8 바이트 헬퍼 ──
+const utf8 = (s: string) => new TextEncoder().encode(s);
+/** 잘못된 UTF-8 바이트열이면 예외를 던집니다. */
+const fromUtf8 = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64.replace(/\s+/g, ""));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+/** 공백으로 구분된 n진수 바이트 문자열을 UTF-8로 해석합니다. */
+function parseByteList(s: string, radix: 2 | 16): string {
+  const parts = s.trim().split(/[\s,]+/).filter(Boolean);
+  const valid = radix === 16 ? /^(0x)?[0-9a-f]{1,2}$/i : /^[01]{1,8}$/;
+  const bytes = parts.map((p) => {
+    if (!valid.test(p)) throw new Error(`잘못된 값: ${p}`);
+    return parseInt(p.replace(/^0x/i, ""), radix);
+  });
+  return fromUtf8(Uint8Array.from(bytes));
+}
+
+function rot13(s: string): string {
+  return s.replace(/[a-z]/gi, (c) => {
+    const base = c <= "Z" ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
 }
 
 export const encodingMethods: EncodingMethod[] = [
@@ -35,8 +73,9 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "%EC%95%88%EB%85%95%ED%95%98%EC%84%B8%EC%9A%94%3Ftest%3D1%26q%3D%ED%95%9C%EA%B8%80",
     encodeExample: "안녕하세요 → %EC%95%88%EB%85%95%ED%95%98%EC%84%B8%EC%9A%94",
     decodeExample: "%EC%95%88%EB%85%95 → 안녕",
-    encode: (s) => encodeURIComponent(s),
-    decode: tryCatch((s) => decodeURIComponent(s)),
+    description: "URL 인코딩: 특수문자와 한글을 %XX 형태로 변환합니다.",
+    encode: tryCatch((s) => encodeURIComponent(s)),
+    decode: tryCatch((s) => decodeURIComponent(s.replace(/\+/g, "%20"))),
   },
   {
     id: "url-all",
@@ -46,23 +85,11 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "%48%65%6C%6C%6F%2C%20%ED%95%9C%EA%B8%80%21",
     encodeExample: "Hello → %48%65%6C%6C%6F",
     decodeExample: "%48%65%6C%6C%6F → Hello",
-    encode: (s) =>
-      s
-        .split("")
-        .map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase()}`)
-        .join(""),
-    decode: tryCatch((s) =>
-      s
-        .split(/(%[0-9A-Fa-f]{2})/)
-        .filter(Boolean)
-        .map((part) => {
-          if (part.startsWith("%")) {
-            return String.fromCharCode(parseInt(part.slice(1), 16));
-          }
-          return part;
-        })
-        .join("")
+    description: "URL 인코딩 (전체): 모든 문자를 UTF-8 바이트 단위로 %XX 형태로 변환합니다.",
+    encode: tryCatch((s) =>
+      Array.from(utf8(s), (b) => `%${b.toString(16).padStart(2, "0").toUpperCase()}`).join(""),
     ),
+    decode: tryCatch((s) => decodeURIComponent(s)),
   },
   {
     id: "base64",
@@ -72,8 +99,9 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "7JWI64WK7ZmU7IucLCDshJjsmpDshLg=",
     encodeExample: "안녕 → 7JWI64WK",
     decodeExample: "7JWI64WK → 안녕",
-    encode: (s) => btoa(unescape(encodeURIComponent(s))),
-    decode: tryCatch((s) => decodeURIComponent(escape(atob(s)))),
+    description: "Base64: 바이너리 데이터를 ASCII 문자열로 인코딩합니다. (UTF-8 기준)",
+    encode: tryCatch((s) => bytesToBase64(utf8(s))),
+    decode: tryCatch((s) => fromUtf8(base64ToBytes(s))),
   },
   {
     id: "base64url",
@@ -83,17 +111,12 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "7JWI64WK7ZmU7IucLCDshJjsmpDshLg",
     encodeExample: "안녕 → 7JWI64WK",
     decodeExample: "7JWI64WK → 안녕",
-    encode: (s) =>
-      btoa(unescape(encodeURIComponent(s)))
-        .replace(/\+/g, "-")
-        .replace(/\//g, "_")
-        .replace(/=+$/, ""),
+    description: "Base64URL: URL에 안전한 Base64 변형입니다. (+ → -, / → _, 패딩 제거)",
+    encode: tryCatch((s) => bytesToBase64(utf8(s)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")),
     decode: tryCatch((s) => {
-      let t = s.replace(/-/g, "+").replace(/_/g, "/");
-      const pad = t.length % 4;
-      if (pad === 2) t += "==";
-      else if (pad === 3) t += "=";
-      return decodeURIComponent(escape(atob(t)));
+      let t = s.trim().replace(/-/g, "+").replace(/_/g, "/");
+      while (t.length % 4) t += "=";
+      return fromUtf8(base64ToBytes(t));
     }),
   },
   {
@@ -104,6 +127,7 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "&lt;div&gt;안녕 &amp; &quot;세상&quot;!&lt;/div&gt;",
     encodeExample: "& → &amp;",
     decodeExample: "&amp; → &",
+    description: "HTML Entity: 특수문자를 HTML 엔티티로 변환합니다.",
     encode: (s) =>
       s
         .replace(/&/g, "&amp;")
@@ -127,15 +151,15 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "\\uC548\\uB155, \\uC138\\uC0C1! \\u{2070E}",
     encodeExample: "안 → \\uC548",
     decodeExample: "\\uC548 → 안",
+    description: "Unicode Escape: 비ASCII 문자를 \\uXXXX 형태로 표현합니다. (BMP 밖 문자는 \\u{XXXXX})",
     encode: (s) =>
-      s
-        .split("")
-        .map((c) => {
-          const cp = c.codePointAt(0) ?? 0;
-          if (cp < 128 && cp >= 32) return c;
-          return cp <= 0xffff ? `\\u${cp.toString(16).padStart(4, "0")}` : `\\u{${cp.toString(16)}}`;
-        })
-        .join(""),
+      Array.from(s, (c) => {
+        const cp = c.codePointAt(0) ?? 0;
+        if (cp < 128 && cp >= 32) return c;
+        return cp <= 0xffff
+          ? `\\u${cp.toString(16).toUpperCase().padStart(4, "0")}`
+          : `\\u{${cp.toString(16).toUpperCase()}}`;
+      }).join(""),
     decode: tryCatch((s) =>
       s
         .replace(/\\u\{([0-9a-fA-F]+)\}/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
@@ -150,20 +174,9 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "EC 95 88 EB 85 95",
     encodeExample: "안 → EC 95 88",
     decodeExample: "EC 95 88 → 안",
-    encode: (s) =>
-      s
-        .split("")
-        .map((c) => c.charCodeAt(0).toString(16).padStart(2, "0").toUpperCase())
-        .join(" "),
-    decode: tryCatch((s) =>
-      s
-        .replace(/\s+/g, " ")
-        .trim()
-        .split(" ")
-        .filter(Boolean)
-        .map((hex) => String.fromCharCode(parseInt(hex, 16)))
-        .join("")
-    ),
+    description: "HEX: 각 문자를 UTF-8 바이트 단위 16진수로 표현합니다.",
+    encode: (s) => Array.from(utf8(s), (b) => b.toString(16).padStart(2, "0").toUpperCase()).join(" "),
+    decode: tryCatch((s) => parseByteList(s, 16)),
   },
   {
     id: "binary",
@@ -173,20 +186,9 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "11101100 10010101 10001000 11101011 10000101 10010101",
     encodeExample: "안 → 11101100 10010101 10001000",
     decodeExample: "11101100... → 안",
-    encode: (s) =>
-      s
-        .split("")
-        .map((c) => c.charCodeAt(0).toString(2).padStart(8, "0"))
-        .join(" "),
-    decode: tryCatch((s) =>
-      s
-        .replace(/\s+/g, " ")
-        .trim()
-        .split(" ")
-        .filter(Boolean)
-        .map((bin) => String.fromCharCode(parseInt(bin, 2)))
-        .join("")
-    ),
+    description: "Binary: 각 문자를 UTF-8 바이트 단위 2진수로 표현합니다.",
+    encode: (s) => Array.from(utf8(s), (b) => b.toString(2).padStart(8, "0")).join(" "),
+    decode: tryCatch((s) => parseByteList(s, 2)),
   },
   {
     id: "rot13",
@@ -196,26 +198,9 @@ export const encodingMethods: EncodingMethod[] = [
     decodePlaceholder: "Uryyb Jbeyq! 안녕",
     encodeExample: "Hello → Uryyb",
     decodeExample: "Uryyb → Hello",
-    encode: (s) =>
-      s
-        .split("")
-        .map((c) => {
-          const code = c.charCodeAt(0);
-          if (code >= 65 && code <= 90) return String.fromCharCode(((code - 65 + 13) % 26) + 65);
-          if (code >= 97 && code <= 122) return String.fromCharCode(((code - 97 + 13) % 26) + 97);
-          return c;
-        })
-        .join(""),
-    decode: (s) =>
-      s
-        .split("")
-        .map((c) => {
-          const code = c.charCodeAt(0);
-          if (code >= 65 && code <= 90) return String.fromCharCode(((code - 65 + 13) % 26) + 65);
-          if (code >= 97 && code <= 122) return String.fromCharCode(((code - 97 + 13) % 26) + 97);
-          return c;
-        })
-        .join(""),
+    description: "ROT13: 알파벳을 13글자씩 회전합니다. 두 번 적용하면 원래대로 돌아옵니다.",
+    encode: rot13,
+    decode: rot13,
   },
   {
     id: "md5",
@@ -223,10 +208,12 @@ export const encodingMethods: EncodingMethod[] = [
     icon: "🔒",
     encodePlaceholder: "안녕하세요",
     decodePlaceholder: "(MD5는 단방향 해시입니다)",
-    encodeExample: "안녕 → e7c7... (32자)",
+    encodeExample: "hello → 5d41402abc4b2a76b9719d911017c592",
     decodeExample: "❌ 복호화 불가",
-    encode: (s) => {
-      // Simple MD5 implementation (RFC 1321)
+    description: "MD5: 128비트 단방향 해시입니다. (UTF-8 기준, 보안 용도로는 권장하지 않습니다)",
+    encode: (text) => {
+      // MD5 (RFC 1321) — 입력을 UTF-8 바이트로 바꾼 뒤 계산합니다
+      const bytes = utf8(text);
       function md5cycle(x: number[], k: number[]) {
         let a = x[0], b = x[1], c = x[2], d = x[3];
         a = ff(a, b, c, d, k[0], 7, -680876936);
@@ -319,18 +306,17 @@ export const encodingMethods: EncodingMethod[] = [
         return (a + b) & 0xffffffff;
       }
 
-      const n = s.length;
+      const n = bytes.length;
       const state = [1732584193, -271733879, -1732584194, 271733878];
-      const tail = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
       let i = 0;
       while (i + 64 <= n) {
         const w = [];
         for (let j = 0; j < 64; j += 4) {
           w.push(
-            (s.charCodeAt(i + j) & 0xff) |
-            ((s.charCodeAt(i + j + 1) & 0xff) << 8) |
-            ((s.charCodeAt(i + j + 2) & 0xff) << 16) |
-            ((s.charCodeAt(i + j + 3) & 0xff) << 24)
+            bytes[i + j] |
+            (bytes[i + j + 1] << 8) |
+            (bytes[i + j + 2] << 16) |
+            (bytes[i + j + 3] << 24)
           );
         }
         md5cycle(state, w);
@@ -340,7 +326,7 @@ export const encodingMethods: EncodingMethod[] = [
       for (let j = 0; j < 16; j++) w.push(0);
       let j = 0;
       while (j < n - i) {
-        w[j >> 2] |= (s.charCodeAt(i + j) & 0xff) << ((j & 3) << 3);
+        w[j >> 2] |= bytes[i + j] << ((j & 3) << 3);
         j++;
       }
       w[j >> 2] |= 0x80 << ((j & 3) << 3);
@@ -348,8 +334,8 @@ export const encodingMethods: EncodingMethod[] = [
         md5cycle(state, w);
         for (let k = 0; k < 16; k++) w[k] = 0;
       }
-      w[14] = n * 8;
-      w[15] = 0;
+      w[14] = (n * 8) >>> 0;
+      w[15] = Math.floor(n / 0x20000000);
       md5cycle(state, w);
 
       let h = "";
@@ -360,12 +346,12 @@ export const encodingMethods: EncodingMethod[] = [
       }
       return h;
     },
-    decode: () => "❌ MD5는 단방향 해시 — 복호화할 수 없습니다",
+    decode: () => `${ERROR_PREFIX} MD5는 단방향 해시 — 복호화할 수 없습니다`,
   },
 ];
 
 export function transform(methodId: string, direction: Direction, text: string): string {
   const method = encodingMethods.find((m) => m.id === methodId);
-  if (!method) return "❌ 지원하지 않는 인코딩입니다";
+  if (!method) return `${ERROR_PREFIX} 지원하지 않는 인코딩입니다`;
   return direction === "encode" ? method.encode(text) : method.decode(text);
 }

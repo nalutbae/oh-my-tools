@@ -1,22 +1,30 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useSyncExternalStore } from "react";
 import {
   type CalendarType,
   type DateResult,
   type OutputFormat,
   convertDate,
   formatDate,
+  DateInputError,
 } from "@/lib/date-conversion";
 
 type InputMode = CalendarType;
 
-const today = new Date();
-const todayY = today.getFullYear();
-const todayM = today.getMonth() + 1;
-const todayD = today.getDate();
+function todayParts() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = d.getMonth() + 1;
+  const day = d.getDate();
+  return { y, m, d: day, iso: `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}` };
+}
 
-const todayIso = `${todayY}-${String(todayM).padStart(2, "0")}-${String(todayD).padStart(2, "0")}`;
+const noopSubscribe = () => () => {};
+/** 서버 렌더링·하이드레이션 중에는 false, 브라우저에서 마운트된 뒤에는 true */
+function useIsClient() {
+  return useSyncExternalStore(noopSubscribe, () => true, () => false);
+}
 
 const calendarLabel: Record<CalendarType, string> = {
   gregorian: "양력",
@@ -34,10 +42,16 @@ const outputFormats: OutputFormat[] = [
 
 export default function DateConvertPage() {
   const [mode, setMode] = useState<InputMode>("gregorian");
-  const [year, setYear] = useState<number>(todayY);
-  const [month, setMonth] = useState<number>(todayM);
-  const [day, setDay] = useState<number>(todayD);
-  const [isoDate, setIsoDate] = useState<string>(todayIso);
+  // 페이지는 정적으로 미리 렌더링되므로, 빌드 시점 날짜가 HTML에 박히지 않도록
+  // 날짜 입력칸은 브라우저에서 마운트된 뒤에만 그립니다 (상태는 브라우저의 오늘 날짜로 초기화)
+  const isClient = useIsClient();
+  const [initial] = useState(todayParts);
+  const [year, setYear] = useState<number>(initial.y);
+  const [month, setMonth] = useState<number>(initial.m);
+  const [day, setDay] = useState<number>(initial.d);
+  const [isoDate, setIsoDate] = useState<string>(initial.iso);
+  const [leap, setLeap] = useState(false);
+  const [error, setError] = useState("");
   const [format, setFormat] = useState<OutputFormat>("yyyy년 mm월 dd일");
   const [results, setResults] = useState<DateResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -63,32 +77,26 @@ export default function DateConvertPage() {
       if (d) inputDay = d;
     }
 
-    if (!inputYear || !inputMonth || !inputDay) return;
-
     setLoading(true);
+    setError("");
     try {
       const res = await convertDate({
         type: mode,
         year: inputYear,
         month: inputMonth,
         day: inputDay,
+        leap: mode === "lunar" && leap,
       });
       setResults(res);
-    } catch {
+    } catch (e) {
       setResults([]);
+      setError(e instanceof DateInputError ? e.message : "변환 중 오류가 발생했습니다. 입력값을 확인해 주세요.");
     } finally {
       setLoading(false);
     }
   };
 
-  const setToday = () => {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = d.getMonth() + 1;
-    const day = d.getDate();
-    const iso = `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    syncFromIso(iso);
-  };
+  const setToday = () => syncFromIso(todayParts().iso);
 
   const copyResult = async (index: number, text: string) => {
     try {
@@ -122,6 +130,7 @@ export default function DateConvertPage() {
               onClick={() => {
                 setMode(m);
                 setResults([]);
+                setError("");
               }}
               className={`text-left px-2 sm:px-3 py-2.5 rounded-lg border text-xs sm:text-sm transition-colors ${
                 mode === m
@@ -142,7 +151,9 @@ export default function DateConvertPage() {
           📝 날짜 입력
         </label>
 
-        {mode === "gregorian" ? (
+        {!isClient ? (
+          <div className="h-[44px] rounded-xl bg-gray-50 border border-gray-100 animate-pulse" />
+        ) : mode === "gregorian" ? (
           <div className="flex items-center gap-2 sm:gap-3 mb-1">
             <input
               type="date"
@@ -165,7 +176,7 @@ export default function DateConvertPage() {
                 type="number"
                 min={1}
                 max={9999}
-                value={year}
+                value={year || ""}
                 onChange={(e) => setYear(Number(e.target.value))}
                 className="w-full border border-gray-200 rounded-xl px-3 sm:px-4 py-2.5 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
               />
@@ -176,7 +187,7 @@ export default function DateConvertPage() {
                 type="number"
                 min={1}
                 max={12}
-                value={month}
+                value={month || ""}
                 onChange={(e) => setMonth(Number(e.target.value))}
                 className="w-full border border-gray-200 rounded-xl px-3 sm:px-4 py-2.5 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
               />
@@ -187,12 +198,18 @@ export default function DateConvertPage() {
                 type="number"
                 min={1}
                 max={31}
-                value={day}
+                value={day || ""}
                 onChange={(e) => setDay(Number(e.target.value))}
                 className="w-full border border-gray-200 rounded-xl px-3 sm:px-4 py-2.5 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
               />
             </div>
           </div>
+        )}
+        {mode === "lunar" && (
+          <label className="mt-3 inline-flex items-center gap-2 text-xs sm:text-sm text-gray-600 cursor-pointer select-none">
+            <input type="checkbox" checked={leap} onChange={(e) => setLeap(e.target.checked)} className="accent-blue-600 w-4 h-4" />
+            윤달
+          </label>
         )}
       </div>
 
@@ -225,6 +242,12 @@ export default function DateConvertPage() {
         {loading ? "⏳ 변환 중…" : "🔄 변환 실행"}
       </button>
 
+      {error && (
+        <div role="alert" className="mb-4 sm:mb-5 text-sm text-red-600 bg-red-50 border border-red-100 px-3 py-2.5 rounded-xl">
+          {error}
+        </div>
+      )}
+
       {results.length > 0 && (
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-3 sm:p-5 mb-4 sm:mb-5">
           <h2 className="text-xs sm:text-sm font-semibold text-gray-700 mb-2 sm:mb-2.5">
@@ -232,7 +255,7 @@ export default function DateConvertPage() {
           </h2>
           <div className="space-y-2 sm:space-y-3">
             {results.map((res, idx) => {
-              const text = formatDate(res.year, res.month, res.day, format, res.label);
+              const text = formatDate(res.year, res.month, res.day, format, res.label, res.leap);
               return (
                 <div
                   key={res.type}
@@ -252,7 +275,8 @@ export default function DateConvertPage() {
                     {res.label}
                   </span>
                   <span className="flex-1 min-w-0 text-sm text-gray-800 truncate">
-                    {formatDate(res.year, res.month, res.day, format)}
+                    {formatDate(res.year, res.month, res.day, format, undefined, res.leap)}
+                    {res.note && <span className="ml-2 text-xs text-gray-400">{res.note}</span>}
                   </span>
                   <button
                     onClick={() => copyResult(idx, text)}
@@ -276,7 +300,7 @@ export default function DateConvertPage() {
             <strong className="text-gray-700">양력(그레고리력)</strong>: 전 세계 표준 태양력. 1582년 교황 그레고리오 13세가 도입한 역법입니다.
           </p>
           <p>
-            <strong className="text-gray-700">음력(중국 음력)</strong>: 달의 주기를 기준으로 한 역법. 중국, 한국, 베트남 등에서 전통 명절(설날, 추석, 중추절)에 사용됩니다.
+            <strong className="text-gray-700">음력(중국 음력)</strong>: 달의 주기를 기준으로 한 역법. 중국, 한국, 베트남 등에서 전통 명절(설날, 추석, 중추절)에 사용됩니다. 이 도구는 중국 음력(UTC+8) 기준이라 한국 음력(UTC+9)과 드물게 하루 차이가 날 수 있습니다.
           </p>
           <p>
             <strong className="text-gray-700">페르시아력(이란 태양력)</strong>: 1925년 이란에서 공식 채택한 태양력. 봄 분점을 새해(노루즈)로 하며, 현재 이란과 아프가니스탄에서 사용됩니다.
