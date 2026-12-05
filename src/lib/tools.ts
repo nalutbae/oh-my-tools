@@ -43,6 +43,13 @@ export const tools: Tool[] = [
     href: "/tools/regex",
   },
   {
+    id: "diff",
+    name: "텍스트 비교",
+    description: "두 텍스트의 차이(Diff) 비교",
+    icon: "🆚",
+    href: "/tools/diff",
+  },
+  {
     id: "encoding",
     name: "인코딩 / 디코딩",
     description: "URL, Base64, HTML 등 변환",
