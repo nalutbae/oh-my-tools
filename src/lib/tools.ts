@@ -70,6 +70,13 @@ export const tools: Tool[] = [
     icon: "📅",
     href: "/tools/date-convert",
   },
+  {
+    id: "modbus",
+    name: "Modbus 해석",
+    description: "RTU·ASCII·TCP 패킷 해석/변환",
+    icon: "🔌",
+    href: "/tools/modbus",
+  },
 ];
 
 /** 도구 페이지의 <title>·설명 (각 도구의 layout.tsx에서 사용) */
